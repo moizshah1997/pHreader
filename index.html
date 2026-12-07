@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pH-Fix 0 to 14 PT strip reader</title>
+<meta name="claude:search" content="A colour-reading tool for Macherey-Nagel pH-Fix 0 to 14 PT indicator strips. Load a photo of the tube chart and of a strip, click the swatches and pads, and it estimates the pH between whole units with an uncertainty range. Plain white page with a photo viewer, tables and a small plot. Similar to a smartphone pH strip colour reader.">
+<style>
+:root{--ink:#1E1E1E;--mut:#555;--line:#d9d9d4;--bg:#f6f6f2;--card:#fff;--blue:#257DE0;--orange:#F47230;--green:#00B894;--amber:#F2A600;--red:#c0392b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Times New Roman","Liberation Serif",serif}
+header{background:#1b2a3a;color:#fff;padding:14px 22px}
+header h1{margin:0;font-size:21px}
+header p{margin:3px 0 0;color:#c9d6e3;font-size:13px}
+.wrap{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;padding:16px 20px;max-width:1500px;margin:0 auto}
+@media(max-width:980px){.wrap{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px 14px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 8px;color:#1b2a3a}
+.note{color:var(--mut);font-size:12.5px;margin:6px 0}
+.warn{background:#fff4e0;border:1px solid #f0c987;padding:7px 9px;border-radius:5px;margin:7px 0;font-size:13px}
+.bad{background:#fde8e6;border-color:#e6a49c}
+.ok{background:#e6f6f1;border-color:#9ad8c5}
+button,select,input{font:inherit}
+button{background:#fff;border:1px solid #9a9a94;border-radius:4px;padding:4px 10px;cursor:pointer}
+button:hover{background:#f0f0ea}
+button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+button.pri{background:#1b2a3a;color:#fff;border-color:#1b2a3a}
+input[type=number],input[type=text],select{border:1px solid #9a9a94;border-radius:4px;padding:3px 6px;background:#fff}
+input[type=number]{width:72px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}
+#stage{position:relative;border:1px solid var(--line);background:#ddd;overflow:auto;max-height:78vh;border-radius:4px}
+#view{display:block;cursor:crosshair;width:100%}
+#empty{padding:60px 20px;text-align:center;color:#666}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:3px 6px;text-align:left}
+th{font-weight:bold}
+.chip{display:inline-block;width:18px;height:18px;border:1px solid #888;border-radius:3px;vertical-align:middle}
+.cov td,.cov th{padding:2px;text-align:center;border:none}
+.cov .chip{width:19px;height:19px}
+.cov .none{border:1px dashed #bbb;background:#fff}
+.big{font-size:34px;font-weight:bold;line-height:1.1}
+.pm{font-size:20px;color:var(--mut);font-weight:normal}
+.pair{display:inline-flex;align-items:center;gap:4px;margin-right:10px}
+code{background:#eee;padding:0 3px;border-radius:3px}
+details summary{cursor:pointer;font-weight:bold}
+</style>
+</head>
+<body>
+<header>
+<h1>pH-Fix 0 to 14 PT strip reader</h1>
+<p>Reads the four pads of a Macherey-Nagel pH-Fix 0 to 14 PT strip against your own photo of the tube chart. Estimates the pH between the whole-unit swatches.</p>
+</header>
+<div class="wrap">
+<div>
+  <div class="card">
+    <h2>Photo</h2>
+    <div class="row">
+      <input type="file" id="file" accept="image/*">
+      <label>Zoom <select id="zoom"><option value="1">1x</option><option value="1.5">1.5x</option><option value="2" selected>2x</option><option value="3">3x</option><option value="4">4x</option></select></label>
+      <label>Sample radius <input type="number" id="rad" value="5" min="1" max="40"> px</label>
+    </div>
+    <div class="row" id="modes">
+      <button data-m="white" class="on">1. White reference</button>
+      <button data-m="chart">2. Chart swatches</button>
+      <button data-m="pad">3. Strip pads</button>
+    </div>
+    <div class="note" id="hint"></div>
+    <div id="stage"><div id="empty">Load a photo. Photograph the tube chart and each strip under the same light, with a white area (label background or strip handle) in the frame.</div><canvas id="view" style="display:none"></canvas></div>
+  </div>
+
+  <div class="card">
+    <h2>How it works, and what it cannot do</h2>
+    <details>
+      <summary>Method and limits</summary>
+      <p class="note">Each photo is white balanced on a white area you click. The reader converts pad and swatch colours to CIELAB. For every pad it draws a colour path through the chart swatches of that pad, then finds the pH where the four pad colours sit closest to their paths. The uncertainty is the pH range where the fit stays within one unit of chi-squared, assuming a colour noise of 3 delta E (a guess, editable below).</p>
+      <p class="note">The chart prints one swatch per whole pH unit, so the tool interpolates linearly between them. Where a pad hardly changes colour, that pad adds no information and the other pads decide. I have not measured the accuracy against a pH meter. Use the self-test below for the interpolation error on your own chart, and check the tool against two solutions of known pH (buffer sachets) when you can.</p>
+      <p class="note">Compatibility: the reference swatches must come from the same product as the strips. Other brands, and other strip types from the same brand, use different colours. Photos of strips from the internet have no known true pH and different lighting, so they would add noise, not accuracy. Photos of your own strips dipped in buffers of known pH do help: add them as swatches with the Source set to Buffer strip.</p>
+    </details>
+  </div>
+</div>
+
+<div>
+  <div class="card" id="cardChart">
+    <h2>Chart swatches (references)</h2>
+    <div class="row">
+      <label>Next pH <input type="number" id="nph" value="0" step="0.01" min="0" max="14"></label>
+      <label>Pad <select id="npad"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+      <label>Source <select id="nsrc"><option value="chart">Printed chart</option><option value="buffer">Buffer strip</option></select></label>
+      <label><input type="checkbox" id="adv" checked> auto advance</label>
+    </div>
+    <div class="row"><button id="skipPad">Skip pad</button><button id="undoRef">Undo last</button><button id="saveRefs">Save in browser</button><button id="clearRefs">Clear all</button><button id="expRefs">Copy JSON</button><label class="pair"><span>Import (.json)</span><input type="file" id="impRefs" accept=".json,.txt"></label></div>
+    <div class="note">Click each swatch of one pH column from the top pad (pad 1) to the bottom pad (pad 4). The counter then moves to the next pH column. Re-clicking a swatch replaces it.</div>
+    <table class="cov" id="cov"></table>
+    <div class="row"><label>Use references <select id="refset"><option value="all">all</option><option value="chart">printed chart only</option><option value="buffer">buffer strips only</option></select></label></div>
+  </div>
+
+  <div class="card" id="cardRead">
+    <h2>Reading</h2>
+    <div class="row">
+      <label>Pads on strip <select id="npads"><option>4</option><option>3</option><option>2</option></select></label>
+      <label>Colour noise sigma <input type="number" id="sigma" value="3" step="0.5" min="0.5"> delta E</label>
+      <label>Lightness weight <input type="number" id="wl" value="0.4" step="0.1" min="0" max="1"></label>
+      <button id="resetPads">Reset pads</button>
+    </div>
+    <div class="note">Click the four pads in the same order as the chart column: the pad nearest the tip first, the pad nearest the handle last. The tool checks the reverse order for you.</div>
+    <div id="result"><div class="note">No reading yet.</div></div>
+    <canvas id="costPlot" width="460" height="130" style="width:100%;max-width:460px;display:none"></canvas>
+  </div>
+
+  <div class="card">
+    <h2>Log</h2>
+    <div class="row">
+      <input type="text" id="lbl" placeholder="label" style="width:120px">
+      <label>NaOH added <input type="number" id="vol" value="0" step="0.01" style="width:80px"></label>
+      <select id="unit"><option value="mL">mL</option><option value="uL">uL</option></select>
+      <button id="addLog" class="pri">Add reading to log</button>
+    </div>
+    <table id="logT"></table>
+    <div class="row"><button id="copyLog">Copy as uL, pH, error</button><button id="dlLog">Copy CSV</button><button id="clrLog">Clear log</button></div>
+    <div class="note">The copied text pastes straight into the data box of the Zn-GA model page (cumulative uL, pH, error).</div>
+    <textarea id="copyBox" style="position:fixed;left:-9999px;width:1px;height:1px"></textarea>
+  </div>
+
+  <div class="card">
+    <h2>Self-test on the chart</h2>
+    <div class="note">Leaves out one pH column at a time, reads its four swatches as if they were a strip, and reports the error. Needs the printed chart swatches of that column and of both neighbours.</div>
+    <button id="runTest">Run self-test</button>
+    <div id="testOut"></div>
+  </div>
+</div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+function say(m){let e=$('msg');if(!e){e=document.createElement('div');e.id='msg';e.className='warn';e.style.cssText='position:fixed;right:14px;bottom:14px;max-width:340px;z-index:9;box-shadow:0 2px 8px #0003';document.body.appendChild(e);}e.textContent=m;e.style.display='block';clearTimeout(say.t);say.t=setTimeout(()=>e.style.display='none',4000);}
+async function copyText(t,okMsg){try{await navigator.clipboard.writeText(t);say(okMsg||'Copied.');}catch(e){const b=$('copyBox');b.value=t;b.style.cssText='position:fixed;left:14px;bottom:14px;width:320px;height:90px;z-index:9';b.select();say('Select the text in the box and copy it.');}}
+const lin=v=>{v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4)};
+const gam=x=>{x=Math.max(0,Math.min(1,x));return 255*(x<=0.0031308?12.92*x:1.055*Math.pow(x,1/2.4)-0.055)};
+function toLab(c){const r=lin(c[0]),g=lin(c[1]),b=lin(c[2]);
+  let X=(0.4124564*r+0.3575761*g+0.1804375*b)/0.95047,Y=0.2126729*r+0.7151522*g+0.0721750*b,Z=(0.0193339*r+0.1191920*g+0.9503041*b)/1.08883;
+  const f=t=>t>0.008856?Math.cbrt(t):7.787*t+16/116;const fx=f(X),fy=f(Y),fz=f(Z);return [116*fy-16,500*(fx-fy),200*(fy-fz)];}
+let WL=0.4;
+const dist=(a,b)=>Math.hypot(WL*(a[0]-b[0]),a[1]-b[1],a[2]-b[2]);
+const KW=0.92;
+function norm(raw,w){if(!w)return raw.slice();const wl=w.map(lin);return raw.map((v,i)=>gam(lin(v)/Math.max(wl[i],1e-4)*KW));}
+const hex=c=>'#'+c.map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,'0')).join('');
+
+let imgId=0,base=null,bctx=null,mode='white';
+const whites={};            // imgId -> raw white rgb
+const whitePos={};          // imgId -> {x,y,r}
+let refs=[];                // {ph,pad,src,imgId,x,y,r,raw,fixed}
+let pads=[];                // {imgId,x,y,r,raw}
+let logRows=[];
+let lastResult=null;
+
+const view=$('view'),ctx=view.getContext('2d');
+
+/* ---------- image loading ---------- */
+$('file').addEventListener('change',e=>{
+  const f=e.target.files[0];if(!f)return;
+  const im=new Image();
+  im.onload=()=>{
+    const s=Math.min(1,1800/Math.max(im.naturalWidth,im.naturalHeight));
+    base=document.createElement('canvas');base.width=Math.round(im.naturalWidth*s);base.height=Math.round(im.naturalHeight*s);
+    bctx=base.getContext('2d',{willReadFrequently:true});bctx.drawImage(im,0,0,base.width,base.height);
+    imgId++;view.width=base.width;view.height=base.height;view.style.display='block';$('empty').style.display='none';
+    pads=pads.filter(p=>false);applyZoom();redraw();URL.revokeObjectURL(im.src);updateAll();
+  };
+  im.src=URL.createObjectURL(f);
+});
+function applyZoom(){const z=parseFloat($('zoom').value);view.style.width=(z*100)+'%';}
+$('zoom').addEventListener('change',applyZoom);
+
+/* ---------- sampling ---------- */
+function sampleAt(x,y,r){
+  const x0=Math.max(0,Math.floor(x-r)),y0=Math.max(0,Math.floor(y-r));
+  const w=Math.min(base.width-x0,2*r+1),h=Math.min(base.height-y0,2*r+1);
+  const d=bctx.getImageData(x0,y0,w,h).data;const R=[],G=[],B=[];
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){const dx=x0+i-x,dy=y0+j-y;if(dx*dx+dy*dy<=r*r){const k=(j*w+i)*4;R.push(d[k]);G.push(d[k+1]);B.push(d[k+2]);}}
+  const med=a=>{a.sort((p,q)=>p-q);return a[a.length>>1];};
+  return [med(R),med(G),med(B)];
+}
+view.addEventListener('click',e=>{
+  if(!base)return;
+  const rc=view.getBoundingClientRect();
+  const x=(e.clientX-rc.left)*view.width/rc.width,y=(e.clientY-rc.top)*view.height/rc.height;
+  const r=Math.max(1,parseInt($('rad').value)||5);
+  const raw=sampleAt(x,y,r);
+  if(mode==='white'){whites[imgId]=raw;whitePos[imgId]={x,y,r};}
+  else if(mode==='chart'){
+    const ph=parseFloat($('nph').value),pad=parseInt($('npad').value),src=$('nsrc').value;
+    refs=refs.filter(q=>!(q.imgId===imgId&&Math.abs(q.ph-ph)<1e-6&&q.pad===pad&&q.src===src)&&!(q.ph===ph&&q.pad===pad&&q.src===src&&q.imgId!==imgId&&false));
+    refs.push({ph,pad,src,imgId,x,y,r,raw,fixed:null});
+    if($('adv').checked){let np=pad+1,nph=ph;if(np>4){np=1;nph=Math.round((ph+1)*100)/100;if(nph>14)nph=14;}$('npad').value=np;$('nph').value=nph;}
+  }else{
+    const n=parseInt($('npads').value);if(pads.length>=n)pads=[];
+    pads.push({imgId,x,y,r,raw});
+  }
+  redraw();updateAll();
+});
+
+function redraw(){
+  if(!base)return;ctx.drawImage(base,0,0);
+  const lw=Math.max(1.5,view.width/500);
+  const ring=(x,y,r,col,txt)=>{ctx.lineWidth=lw+1.5;ctx.strokeStyle='#000';ctx.beginPath();ctx.arc(x,y,r+1,0,7);ctx.stroke();ctx.lineWidth=lw;ctx.strokeStyle=col;ctx.beginPath();ctx.arc(x,y,r+1,0,7);ctx.stroke();
+    if(txt){ctx.font=`bold ${Math.max(10,view.width/70)}px sans-serif`;ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.strokeText(txt,x+r+4,y+4);ctx.fillStyle=col;ctx.fillText(txt,x+r+4,y+4);}};
+  const wp=whitePos[imgId];if(wp)ring(wp.x,wp.y,wp.r,'#ffffff','W');
+  for(const q of refs)if(q.imgId===imgId)ring(q.x,q.y,q.r,q.src==='buffer'?'#F2A600':'#00e0b0',q.ph+'/'+q.pad);
+  pads.forEach((p,i)=>{if(p.imgId===imgId)ring(p.x,p.y,p.r,'#ff4d4d','P'+(i+1));});
+}
+
+/* ---------- references ---------- */
+const refRGB=q=>q.fixed||norm(q.raw,whites[q.imgId]);
+function activeRefs(){const s=$('refset').value;return refs.filter(q=>s==='all'||q.src===s);}
+function buildCurves(list){
+  const by={};
+  for(const q of list){const k=q.pad;(by[k]=by[k]||[]);const c=refRGB(q);by[k].push({ph:Math.round(q.ph*100)/100,rgb:c});}
+  for(const k in by){
+    const m={};for(const e of by[k]){(m[e.ph]=m[e.ph]||[]).push(e.rgb);}
+    by[k]=Object.keys(m).map(Number).sort((a,b)=>a-b).map(ph=>{const L=m[ph];const rgb=[0,1,2].map(i=>L.reduce((s,c)=>s+c[i],0)/L.length);return{ph,rgb,lab:toLab(rgb)};});
+  }
+  return by;
+}
+function curveAt(arr,ph,what){
+  const n=arr.length;if(ph<=arr[0].ph)return arr[0][what];if(ph>=arr[n-1].ph)return arr[n-1][what];
+  for(let i=0;i<n-1;i++)if(ph<=arr[i+1].ph){const t=(ph-arr[i].ph)/(arr[i+1].ph-arr[i].ph);return arr[i][what].map((v,j)=>v+t*(arr[i+1][what][j]-v));}
+}
+function estimate(padRGB,padNums,curves,sigma){
+  const used=[];padNums.forEach((pn,i)=>{if(curves[pn]&&curves[pn].length>=2)used.push({i,pn});});
+  if(!used.length)return null;
+  let lo=1e9,hi=-1e9;used.forEach(u=>{const a=curves[u.pn];lo=Math.min(lo,a[0].ph);hi=Math.max(hi,a[a.length-1].ph);});
+  const labs=padRGB.map(toLab);const grid=[],cost=[];
+  for(let ph=lo;ph<=hi+1e-9;ph+=0.02){let c=0;for(const u of used){const e=curveAt(curves[u.pn],ph,'lab');const d=dist(labs[u.i],e)/sigma;c+=d*d;}grid.push(ph);cost.push(c);}
+  let bi=0;for(let i=1;i<cost.length;i++)if(cost[i]<cost[bi])bi=i;
+  const cmin=cost[bi];let a=bi,b=bi;while(a>0&&cost[a-1]<=cmin+1)a--;while(b<cost.length-1&&cost[b+1]<=cmin+1)b++;
+  // alternative minima
+  const groups=[];let inG=false;for(let i=0;i<cost.length;i++){if(cost[i]<=cmin+4){if(!inG){groups.push([i,i]);inG=true;}else groups[groups.length-1][1]=i;}else inG=false;}
+  const best=grid[bi];
+  const per=used.map(u=>{const e=curveAt(curves[u.pn],best,'lab'),er=curveAt(curves[u.pn],best,'rgb');return{pad:u.pn,obs:padRGB[u.i],exp:er,dE:dist(labs[u.i],e)};});
+  return{best,lo:grid[a],hi:grid[b],cmin,grid,cost,groups:groups.map(g=>[grid[g[0]],grid[g[1]]]),per,nUsed:used.length,rangeLo:lo,rangeHi:hi};
+}
+
+/* ---------- UI refresh ---------- */
+function updateCov(){
+  const t=$('cov');let h='<tr><th></th>';for(let p=0;p<=14;p++)h+=`<th>${p}</th>`;h+='</tr>';
+  const cur=buildCurves(activeRefs());
+  for(let pad=1;pad<=4;pad++){h+=`<tr><th>P${pad}</th>`;for(let p=0;p<=14;p++){
+    const f=activeRefs().filter(q=>q.pad===pad&&Math.abs(q.ph-p)<0.005);
+    h+='<td>'+(f.length?`<span class="chip" style="background:${hex(refRGB(f[f.length-1]))}"></span>`:'<span class="chip none"></span>')+'</td>';}h+='</tr>';}
+  t.innerHTML=h;
+}
+function updateHint(){
+  const w=whites[imgId];let s='';
+  if(mode==='white')s='Click a clean white area in this photo: the label background beside the chart, or the white strip handle. Avoid glare.';
+  if(mode==='chart')s='Click the swatch for pH '+$('nph').value+', pad '+$('npad').value+'. '+(w?'':'No white reference set for this photo. Colours will not be corrected.');
+  if(mode==='pad')s='Click strip pad '+(pads.length%parseInt($('npads').value)+1)+' of '+$('npads').value+'. '+(w?'':'No white reference set for this photo. Colours will not be corrected.');
+  $('hint').textContent=s;
+}
+$('modes').addEventListener('click',e=>{const m=e.target.dataset.m;if(!m)return;mode=m;[...$('modes').children].forEach(b=>b.classList.toggle('on',b.dataset.m===m));updateHint();});
+['nph','npad','npads','sigma','refset','rad','wl'].forEach(id=>$(id).addEventListener('change',()=>{updateAll();}));
+function updateAll(){updateHint();updateCov();compute();redraw();}
+
+function compute(){
+  WL=Math.max(0,Math.min(1,parseFloat($('wl').value)));if(isNaN(WL))WL=0.4;
+  const R=$('result');lastResult=null;$('costPlot').style.display='none';
+  const n=parseInt($('npads').value);
+  if(pads.length<n){R.innerHTML='<div class="note">Click '+(n-pads.length)+' more pad'+(n-pads.length>1?'s':'')+'.</div>';return;}
+  const curves=buildCurves(activeRefs());
+  const sigma=Math.max(0.5,parseFloat($('sigma').value)||3);
+  const padRGB=pads.map(p=>norm(p.raw,whites[p.imgId]));
+  const fwd=estimate(padRGB,[1,2,3,4].slice(0,n),curves,sigma);
+  if(!fwd){R.innerHTML='<div class="warn bad">Add at least two swatches for each pad first.</div>';return;}
+  const rev=estimate(padRGB.slice().reverse(),[1,2,3,4].slice(0,n),curves,sigma);
+  let h=`<div class="big">pH ${fwd.best.toFixed(1)} <span class="pm">&plusmn; ${(Math.max(fwd.hi-fwd.lo,0.04)/2).toFixed(2)}</span></div>`;
+  h+=`<div class="note">Range ${fwd.lo.toFixed(2)} to ${fwd.hi.toFixed(2)} (fit within one chi-squared unit, sigma ${sigma} delta E). Fit from ${fwd.nUsed} pad curve${fwd.nUsed>1?'s':''} over pH ${fwd.rangeLo} to ${fwd.rangeHi}.</div>`;
+  const meanDE=fwd.per.reduce((s,p)=>s+p.dE,0)/fwd.per.length;
+  if(meanDE>8)h+=`<div class="warn bad">Poor match (mean delta E ${meanDE.toFixed(1)}). Check the white reference, the lighting, or whether this strip belongs to this chart.</div>`;
+  else if(meanDE>5)h+=`<div class="warn">Moderate match (mean delta E ${meanDE.toFixed(1)}). Treat the reading with care.</div>`;
+  if(rev&&rev.cmin*3<fwd.cmin&&fwd.cmin>4)h+=`<div class="warn bad">The pads fit much better in reverse order (pH ${rev.best.toFixed(1)}). Click the pads from the other end of the strip.</div>`;
+  if(fwd.groups.length>1)h+=`<div class="warn">More than one pH range fits almost as well: ${fwd.groups.map(g=>g[0].toFixed(1)+' to '+g[1].toFixed(1)).join(' and ')}. Photograph a second strip or compare with the chart by eye.</div>`;
+  h+='<div style="margin-top:6px">';
+  for(const p of fwd.per)h+=`<span class="pair">P${p.pad}<span class="chip" style="background:${hex(p.obs)}" title="observed"></span><span class="chip" style="background:${hex(p.exp)}" title="expected at best pH"></span><span class="note">dE ${p.dE.toFixed(1)}</span></span>`;
+  h+='</div><div class="note">Left chip: pad as photographed. Right chip: chart colour at the fitted pH.</div>';
+  R.innerHTML=h;lastResult={ph:fwd.best,err:Math.max(fwd.hi-fwd.lo,0.04)/2};
+  // plot
+  const cv=$('costPlot'),c=cv.getContext('2d');cv.style.display='block';c.clearRect(0,0,cv.width,cv.height);
+  const W=cv.width,H=cv.height,L=36,Rr=8,T=8,B=24;const cmax=fwd.cmin+25;
+  const X=ph=>L+(ph-fwd.rangeLo)/(fwd.rangeHi-fwd.rangeLo||1)*(W-L-Rr),Y=v=>T+(1-Math.min(v,cmax)/cmax)*(H-T-B);
+  c.fillStyle='#fff';c.fillRect(0,0,W,H);
+  c.fillStyle='rgba(37,125,224,.15)';c.fillRect(X(fwd.lo),T,Math.max(2,X(fwd.hi)-X(fwd.lo)),H-T-B);
+  c.strokeStyle='#257DE0';c.lineWidth=1.8;c.beginPath();fwd.grid.forEach((g,i)=>{const x=X(g),y=Y(fwd.cost[i]);i?c.lineTo(x,y):c.moveTo(x,y);});c.stroke();
+  c.strokeStyle='#1E1E1E';c.lineWidth=1;c.strokeRect(L,T,W-L-Rr,H-T-B);
+  c.fillStyle='#1E1E1E';c.font='12px "Times New Roman",serif';c.textAlign='center';
+  for(let p=Math.ceil(fwd.rangeLo);p<=fwd.rangeHi;p+=(fwd.rangeHi-fwd.rangeLo>8?2:1)){c.fillText(p,X(p),H-8);c.beginPath();c.moveTo(X(p),H-B);c.lineTo(X(p),H-B+3);c.stroke();}
+  c.textAlign='right';c.fillText('0',L-4,H-B+4);c.fillText(Math.round(cmax),L-4,T+10);
+  c.save();c.translate(10,(H-B)/2+T);c.rotate(-Math.PI/2);c.textAlign='center';c.fillText('chi-squared',0,0);c.restore();
+  c.textAlign='center';c.fillText('pH',(L+W-Rr)/2,H-0);
+}
+
+/* ---------- reference buttons ---------- */
+$('skipPad').onclick=()=>{let np=parseInt($('npad').value)+1,ph=parseFloat($('nph').value);if(np>4){np=1;ph=Math.min(14,Math.round((ph+1)*100)/100);}$('npad').value=np;$('nph').value=ph;updateAll();};
+$('undoRef').onclick=()=>{const q=refs.pop();if(q){$('nph').value=q.ph;$('npad').value=q.pad;}updateAll();};
+$('clearRefs').onclick=()=>{refs=[];updateAll();say('All reference swatches removed.');};
+$('resetPads').onclick=()=>{pads=[];updateAll();};
+$('saveRefs').onclick=()=>{try{localStorage.setItem('phfix_refs_v1',JSON.stringify(refs.map(q=>({ph:q.ph,pad:q.pad,src:q.src,rgb:refRGB(q)}))));say('Saved '+refs.length+' swatches in this browser.');}catch(e){say('The browser blocked saving. Use Copy JSON instead.');}};
+$('expRefs').onclick=()=>copyText(JSON.stringify(refs.map(q=>({ph:q.ph,pad:q.pad,src:q.src,rgb:refRGB(q).map(v=>Math.round(v*10)/10)}))),'References copied. Save them in a text file and use Import later.');
+$('impRefs').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const arr=JSON.parse(rd.result);refs=refs.concat(arr.map(o=>({ph:o.ph,pad:o.pad,src:o.src||'chart',imgId:-1,x:0,y:0,r:0,raw:o.rgb,fixed:o.rgb})));updateAll();}catch(err){say('Could not read that file.');}};rd.readAsText(f);});
+try{const s=localStorage.getItem('phfix_refs_v1');if(s){refs=JSON.parse(s).map(o=>({ph:o.ph,pad:o.pad,src:o.src||'chart',imgId:-1,x:0,y:0,r:0,raw:o.rgb,fixed:o.rgb}));}}catch(e){}
+
+/* ---------- log ---------- */
+function renderLog(){
+  const t=$('logT');let h='<tr><th>Label</th><th>NaOH (uL)</th><th>pH</th><th>error</th><th></th></tr>';
+  logRows.forEach((r,i)=>{h+=`<tr><td>${r.lbl.replace(/</g,'&lt;')}</td><td>${r.ul}</td><td>${r.ph.toFixed(2)}</td><td>${r.err.toFixed(2)}</td><td><button data-i="${i}">x</button></td></tr>`;});
+  t.innerHTML=h;
+}
+$('logT').addEventListener('click',e=>{const i=e.target.dataset.i;if(i===undefined)return;logRows.splice(+i,1);renderLog();});
+$('addLog').onclick=()=>{if(!lastResult){say('Take a reading first.');return;}
+  let v=parseFloat($('vol').value)||0;const ul=$('unit').value==='mL'?v*1000:v;
+  logRows.push({lbl:$('lbl').value||('reading '+(logRows.length+1)),ul:Math.round(ul*10)/10,ph:lastResult.ph,err:lastResult.err});renderLog();};
+const logText=()=>logRows.map(r=>`${r.ul}, ${r.ph.toFixed(2)}, ${r.err.toFixed(2)}`).join('\n');
+$('copyLog').onclick=()=>copyText(logText(),'Copied. Paste into the Zn-GA model data box.');
+$('dlLog').onclick=()=>copyText('label,uL,pH,error\n'+logRows.map(r=>`${r.lbl},${r.ul},${r.ph.toFixed(2)},${r.err.toFixed(2)}`).join('\n'),'CSV copied.');
+$('clrLog').onclick=()=>{logRows=[];renderLog();};
+
+/* ---------- self test ---------- */
+$('runTest').onclick=()=>{
+  WL=Math.max(0,Math.min(1,parseFloat($('wl').value)));if(isNaN(WL))WL=0.4;
+  const chart=refs.filter(q=>q.src==='chart');const sigma=Math.max(0.5,parseFloat($('sigma').value)||3);
+  const rows=[];
+  for(let j=1;j<=13;j++){
+    const col=[1,2,3,4].map(pad=>chart.find(q=>q.pad===pad&&Math.abs(q.ph-j)<0.005));
+    if(col.some(x=>!x))continue;
+    const others=chart.filter(q=>Math.abs(q.ph-j)>0.005);
+    if(!others.some(q=>q.ph<j)||!others.some(q=>q.ph>j))continue;
+    const est=estimate(col.map(refRGB),[1,2,3,4],buildCurves(others),sigma);
+    if(est)rows.push({j,est:est.best,lo:est.lo,hi:est.hi});
+  }
+  if(!rows.length){$('testOut').innerHTML='<div class="warn">No complete column with both neighbours yet.</div>';return;}
+  const err=rows.map(r=>r.est-r.j);const rmse=Math.sqrt(err.reduce((s,e)=>s+e*e,0)/err.length),mae=err.reduce((s,e)=>s+Math.abs(e),0)/err.length;
+  let h=`<table><tr><th>True pH</th><th>Estimate</th><th>Error</th><th>Range</th></tr>`;
+  rows.forEach(r=>{h+=`<tr><td>${r.j}</td><td>${r.est.toFixed(2)}</td><td>${(r.est-r.j).toFixed(2)}</td><td>${r.lo.toFixed(2)} to ${r.hi.toFixed(2)}</td></tr>`;});
+  h+=`</table><div class="note">${rows.length} columns. Mean absolute error ${mae.toFixed(2)} pH, RMSE ${rmse.toFixed(2)} pH. Each test leaves a gap of two pH units in the references, so a normal reading, with one unit between swatches, should do at least this well. This tests the interpolation only. It does not test wet strips against a meter.</div>`;
+  $('testOut').innerHTML=h;
+};
+
+renderLog();updateAll();
+window.__phreader={get refs(){return refs},get pads(){return pads},get last(){return lastResult},estimate,buildCurves};
+</script>
+</body>
+</html>
